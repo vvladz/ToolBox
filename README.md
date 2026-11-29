@@ -64,6 +64,18 @@ Start the agent in the background with `toolbox agent start`, or run it in the c
 
 Use one `.yaml` or `.yml` file per tool. Its lowercased file name without the extension must be unique. A manifest can declare a `package`, a `process`, or both. Relative paths start in the original manifest's directory, including when it is linked.
 
+### Share manifests between machines
+
+Keep full manifests in a shared directory and give each machine its own directory of YAML files. For example, link the local `tools` directory to `machines/laptop-a` in your synced folder. To use `manifests/jq.yaml` on that laptop, save this as `machines/laptop-a/my-jq.yaml`.
+
+```yaml
+ref: ../../manifests/jq.yaml
+```
+
+The tool ID is `my-jq`, so you can run `toolbox update my-jq`. The `ref` field must be the only field in the file. Its path is relative to that file and must point directly to a full manifest. Build scripts, other relative paths and `${MANIFEST_DIR}` use the full manifest's directory.
+
+If the shared manifest is unavailable, `toolbox apply` reports an error for `my-jq` and keeps its installed package, commands and running process. To remove the tool from this laptop, delete `machines/laptop-a/my-jq.yaml` and run `toolbox apply`.
+
 ### Package sources
 
 | `package.source.type` | Fields | What gets installed |

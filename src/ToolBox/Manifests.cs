@@ -40,23 +40,38 @@ internal sealed class ManifestSet
             try
             {
                 Files.Name(id);
-                string original = new FileInfo(file).ResolveLinkTarget(true)?.FullName ?? file;
-                set.Valid[id] = Parse(id, original, secrets);
+                set.Valid[id] = Parse(id, file, secrets);
             }
-            catch (YamlDotNet.Core.YamlException ex) { set.Errors[id] = $"Invalid YAML at line {ex.Start.Line}."; }
             catch (Exception ex) when (ex is not OutOfMemoryException) { set.Errors[id] = Files.NonSecretError(ex); }
         }
         if (only != null && !set.Present.Contains(only)) set.Errors[only] = "Manifest not found.";
         return set;
     }
 
-    private static Manifest Parse(string id, string file, Secrets secrets)
+    private static (string File, YamlMappingNode Root) ReadDocument(string path)
     {
+        string file = new FileInfo(path).ResolveLinkTarget(true)?.FullName ?? path;
         using var reader = File.OpenText(file);
         var yaml = new YamlStream();
-        yaml.Load(reader);
+        try { yaml.Load(reader); }
+        catch (YamlDotNet.Core.YamlException ex) { throw new InvalidDataException($"Invalid YAML at line {ex.Start.Line} in '{file}'."); }
         if (yaml.Documents.Count != 1) throw new InvalidDataException("Expected one YAML document.");
-        var root = Mapping(yaml.Documents[0].RootNode, "manifest");
+        return (file, Mapping(yaml.Documents[0].RootNode, "manifest"));
+    }
+
+    private static Manifest Parse(string id, string entry, Secrets secrets)
+    {
+        var (file, root) = ReadDocument(entry);
+        if (Child(root, "ref") is { } reference)
+        {
+            if (root.Children.Count != 1) throw new InvalidDataException("'ref' must be the only field.");
+            string relative = Scalar(reference);
+            if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || Uri.TryCreate(relative, UriKind.Absolute, out _))
+                throw new InvalidDataException("'ref' must be a relative file path.");
+            (file, root) = ReadDocument(Path.GetFullPath(relative, Path.GetDirectoryName(file)!));
+            if (Child(root, "ref") != null)
+                throw new InvalidDataException("'ref' must point directly to a manifest with 'package' or 'process'.");
+        }
         Keys(root, "vars", "package", "process");
         string directory = Path.GetDirectoryName(file)!;
         var vars = Strings(Child(root, "vars"));
