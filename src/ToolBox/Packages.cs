@@ -7,7 +7,7 @@ internal sealed record Installed(string Generation, SourceInfo Source, Dictionar
 internal sealed class Catalog
 {
     [JsonRequired] public Dictionary<string, Installed> Packages { get; set; } = new(Files.Names);
-    [JsonRequired] public Dictionary<string, string> Shims { get; set; } = new(Files.CommandNames);
+    [JsonRequired] public Dictionary<string, string> Shims { get; set; } = new(Files.Names);
 
     public static Catalog Read(Locations paths)
     {
@@ -15,14 +15,14 @@ internal sealed class Catalog
         var data = Files.ReadJson<Catalog>(paths.CatalogFile);
         if (data.Packages == null || data.Shims == null) throw new InvalidDataException("Invalid package catalog.");
         data.Packages = new(data.Packages, Files.Names);
-        data.Shims = new(data.Shims, Files.CommandNames);
+        data.Shims = new(data.Shims, Files.Names);
         foreach (var (name, digest) in data.Shims)
         {
             Files.Name(name);
-            if (Files.Names.Equals(name, "toolbox") || digest is not { Length: 64 } || !digest.All(char.IsAsciiHexDigit))
+            if (Files.IsToolBoxCommand(name) || digest is not { Length: 64 } || !digest.All(char.IsAsciiHexDigit))
                 throw new InvalidDataException("Invalid command ownership record.");
         }
-        var published = new HashSet<string>(Files.CommandNames);
+        var published = new HashSet<string>(Files.Names);
         foreach (var (id, pkg) in data.Packages.ToArray())
         {
             Files.Name(id);
@@ -31,11 +31,11 @@ internal sealed class Catalog
             foreach (var (name, relative) in pkg.Commands)
             {
                 Files.Name(name);
-                if (Files.Names.Equals(name, "toolbox") || !published.Add(name))
+                if (Files.IsToolBoxCommand(name) || !published.Add(name))
                     throw new InvalidDataException($"Invalid active command '{name}' in the package catalog.");
                 Files.Inside(Content(paths, id, pkg), relative);
             }
-            data.Packages[id] = pkg with { Commands = new(pkg.Commands, Files.CommandNames) };
+            data.Packages[id] = pkg with { Commands = new(pkg.Commands, Files.Names) };
         }
         return data;
     }
@@ -159,7 +159,7 @@ internal sealed class Packages(Locations paths, HttpClient http)
                 ready[id] = null;
 
         var conflicts = manifests.Valid.Values.SelectMany(m => m.Package?.Expose.Keys.Select(c => (m.Id, Name: c)) ?? [])
-            .GroupBy(x => x.Name, Files.CommandNames).Where(g => g.Count() > 1);
+            .GroupBy(x => x.Name, Files.Names).Where(g => g.Count() > 1);
         foreach (var group in conflicts)
             foreach (var entry in group) errors[entry.Id] = $"Command '{entry.Name}' is declared by multiple tools.";
 
@@ -261,7 +261,7 @@ internal sealed class Packages(Locations paths, HttpClient http)
     private static void RejectOccupiedNames(Catalog catalog, Dictionary<string, Installed?> ready, Dictionary<string, string> errors)
     {
         var owners = catalog.Packages.SelectMany(p => p.Value.Commands.Keys.Select(name => (name, p.Key)))
-            .ToDictionary(x => x.name, x => x.Key, Files.CommandNames);
+            .ToDictionary(x => x.name, x => x.Key, Files.Names);
         int before;
         do
         {

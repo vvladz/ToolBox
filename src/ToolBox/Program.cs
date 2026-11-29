@@ -16,7 +16,7 @@ internal static class Program
             if (!Self.IsDotnet && string.Equals(Path.GetDirectoryName(Self.Image), paths.Bin, Files.PathComparison))
             {
                 string name = Path.GetFileNameWithoutExtension(Self.Image);
-                bool primary = Files.Names.Equals(name, "toolbox");
+                bool primary = Files.IsToolBoxCommand(name);
                 if (!primary) args = ["_exec", name, .. args];
                 if (File.Exists(paths.InstallationFile))
                     return await Commands.Forward(Installation.Read(paths).Executable(paths), args);

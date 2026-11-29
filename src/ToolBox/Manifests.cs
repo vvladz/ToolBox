@@ -25,18 +25,12 @@ internal sealed class ManifestSet
         var secrets = new Secrets(paths);
         var toolsDirectory = new DirectoryInfo(paths.Tools);
         string root = toolsDirectory.ResolveLinkTarget(true)?.FullName ?? toolsDirectory.FullName;
-        var files = Directory.GetFiles(root).Where(f => Path.GetExtension(f).ToLowerInvariant() is ".yaml" or ".yml")
-            .Order(StringComparer.Ordinal).ToArray();
-        foreach (string file in files)
+        var files = Directory.GetFiles(root, "*.yaml");
+        foreach (string file in files.Order(StringComparer.Ordinal))
         {
-            string id = Path.GetFileNameWithoutExtension(file).ToLowerInvariant();
+            string id = Path.GetFileNameWithoutExtension(file);
             if (only != null && !Files.Names.Equals(only, id)) continue;
-            if (!set.Present.Add(id))
-            {
-                set.Valid.Remove(id);
-                set.Errors[id] = "Duplicate manifest ID.";
-                continue;
-            }
+            set.Present.Add(id);
             try
             {
                 Files.Name(id);
@@ -68,6 +62,8 @@ internal sealed class ManifestSet
             string relative = Scalar(reference);
             if (string.IsNullOrWhiteSpace(relative) || Path.IsPathRooted(relative) || Uri.TryCreate(relative, UriKind.Absolute, out _))
                 throw new InvalidDataException("'ref' must be a relative file path.");
+            if (!string.Equals(Path.GetExtension(relative), ".yaml", Files.PathComparison))
+                throw new InvalidDataException("'ref' must point to a .yaml file.");
             (file, root) = ReadDocument(Path.GetFullPath(relative, Path.GetDirectoryName(file)!));
             if (Child(root, "ref") != null)
                 throw new InvalidDataException("'ref' must point directly to a manifest with 'package' or 'process'.");
@@ -137,7 +133,7 @@ internal sealed class ManifestSet
         foreach (var (name, path) in expose)
         {
             Files.Name(name);
-            if (Files.Names.Equals(name, "toolbox") || name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            if (Files.IsToolBoxCommand(name) || name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("Expose a command name without .exe; toolbox is reserved.");
             Files.Inside(directory, path);
         }

@@ -38,12 +38,12 @@ public sealed class ManifestTests
     }
 
     [Fact]
-    public async Task MachineReferenceKeepsItsIdAndSurvivesAnUnavailableManifest()
+    public async Task ReferencingEntryKeepsItsIdAndSurvivesAnUnavailableManifest()
     {
         await using var s = new Sandbox { AgentMayRun = true };
-        string shared = Directory.CreateDirectory(Path.Combine(s.Root, "Drive", "manifests")).FullName;
-        string machines = Directory.CreateDirectory(Path.Combine(s.Root, "Drive", "machines")).FullName;
-        await LinkToolsDirectory(s, Path.Combine(machines, "laptop-a"));
+        string shared = Directory.CreateDirectory(Path.Combine(s.Root, "external", "manifests")).FullName;
+        string nested = Directory.CreateDirectory(Path.Combine(s.Root, "external", "nested")).FullName;
+        await LinkToolsDirectory(s, Path.Combine(nested, "tools"));
         s.Yaml("my-jq", "ref: ../../manifests/jq.yaml");
         Sandbox.CopyProbe(Path.Combine(shared, "payload"));
         string target = Path.Combine(shared, "jq.yaml");
@@ -94,13 +94,15 @@ public sealed class ManifestTests
     public async Task ReferencesResolveOneFullManifestPerEntry()
     {
         await using var s = new Sandbox();
-        string target = Path.Combine(s.Config, "common.yml");
+        string target = Path.Combine(s.Config, "common.yaml");
         File.WriteAllText(target, "package:\n  source:\n    type: script\n    shell: sh\n    file: build.sh");
-        s.Yaml("first", "ref: ../common.yml");
-        s.Yaml("second", "ref: ../common.yml");
-        s.Yaml("mixed", "ref: ../common.yml\nvars: {}");
+        s.Yaml("first", "ref: ../common.yaml");
+        s.Yaml("second", "ref: ../common.yaml");
+        s.Yaml("mixed", "ref: ../common.yaml\nvars: {}");
         s.Yaml("chain", "ref: first.yaml");
         s.Yaml("absolute", $"ref: {Sandbox.Q(target)}");
+        File.Copy(target, Path.ChangeExtension(target, ".yml"));
+        s.Yaml("extension", "ref: ../common.yml");
 
         await s.WithProfile(() =>
         {
@@ -115,6 +117,7 @@ public sealed class ManifestTests
             Assert.Contains("only field", set.Errors["mixed"]);
             Assert.Contains("directly", set.Errors["chain"]);
             Assert.Contains("relative", set.Errors["absolute"]);
+            Assert.Contains(".yaml", set.Errors["extension"]);
             return Task.CompletedTask;
         });
     }
@@ -133,20 +136,59 @@ public sealed class ManifestTests
     }
 
     [Fact]
-    public async Task BadVariablesAndDuplicateIdsAreIsolated()
+    public async Task OnlyYamlEntriesAreLoadedAndBadVariablesAreIsolated()
     {
         await using var s = new Sandbox();
         s.Yaml("cycle", "vars:\n  a: '${vars.b}'\n  b: '${vars.a}'\nprocess:\n  command: '${vars.a}'\n");
         s.Yaml("good", "process:\n  command: dotnet\n");
-        string duplicate = Path.Combine(s.Tools, "GOOD.yml");
-        File.WriteAllText(duplicate, "process:\n  command: dotnet\n");
+        File.WriteAllText(Path.Combine(s.Tools, "good.yml"), "bad: field");
+        File.WriteAllText(Path.Combine(s.Tools, "ignored.yml"), "process:\n  command: dotnet");
         var list = await s.Cli("list");
         Assert.NotEqual(0, list.Code);
         Assert.Contains("Variable cycle", list.Out);
-        Assert.Contains("Duplicate manifest ID", list.Out);
-        File.Delete(duplicate);
-        var targeted = await s.Ok("update", "GOOD");
+        Assert.DoesNotContain("ignored", list.Out);
+        var targeted = await s.Ok("update", "good");
         Assert.DoesNotContain("cycle", targeted.Error);
         Assert.Contains("Manifest not found", (await s.Cli("update", "absent")).Error);
+    }
+
+    [Fact]
+    public async Task PackageAndProcessIdsFollowPlatformCaseRules()
+    {
+        await using var s = new Sandbox { AgentMayRun = true };
+        string payload = Path.Combine(s.Root, "payload");
+        File.WriteAllText(payload, "example");
+        string manifest = $"""
+            package:
+              source:
+                type: local
+                path: {Sandbox.Q(payload)}
+            process:
+              command: {Sandbox.Q(Sandbox.ProbeFile)}
+              args: [worker, starts.log]
+              stop_timeout: 0.1
+            """;
+        s.Yaml("Watcher", manifest);
+        if (OperatingSystem.IsLinux()) s.Yaml("watcher", manifest);
+        await s.Ok("apply");
+        await s.Ok("agent", "start");
+        Assert.Matches(@"(?m)^Watcher\s", (await s.Ok("list")).Out);
+        await s.Ok("start", "watcher");
+        string status = (await s.Ok("status")).Out;
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Matches(@"Watcher\s+running", status);
+            await s.Ok("update", "WATCHER");
+        }
+        else
+        {
+            Assert.Matches(@"Watcher\s+stopped", status);
+            Assert.Matches(@"watcher\s+running", status);
+            Assert.NotEqual(0, (await s.Cli("update", "WATCHER")).Code);
+            File.Delete(Path.Combine(s.Tools, "watcher.yaml"));
+            await s.Ok("apply");
+            Assert.True(Directory.Exists(Path.Combine(s.Pkg, "Watcher")));
+            Assert.False(Directory.Exists(Path.Combine(s.Pkg, "watcher")));
+        }
     }
 }

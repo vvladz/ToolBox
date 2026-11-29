@@ -299,7 +299,7 @@ internal sealed class Artifacts(HttpClient http)
 
     internal static Dictionary<string, string> Exports(string root, PackageSpec p)
     {
-        var commands = new Dictionary<string, string>(Files.CommandNames);
+        var commands = new Dictionary<string, string>(Files.Names);
         foreach (var (name, target) in p.Expose)
         {
             string path = Files.Inside(root, target);

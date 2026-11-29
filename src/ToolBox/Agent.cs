@@ -157,7 +157,7 @@ internal sealed class Supervisor(Locations paths, LiveEvents events)
             }
             slot ??= slots[id] = new(id, manifest.Process);
             slot.Spec = manifest.Process;
-            slot.OwnCommand = manifest.Package?.Expose.Keys.Contains(slot.Spec.Command, Files.CommandNames) == true;
+            slot.OwnCommand = manifest.Package?.Expose.Keys.Contains(slot.Spec.Command, Files.Names) == true;
             await ApplyState(slot, slot.Spec.Autostart);
         }
         if (req.Id is { } selected && accepted?.Contains(selected) == true)

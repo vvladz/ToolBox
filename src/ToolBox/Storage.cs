@@ -70,9 +70,10 @@ internal sealed class Locations
 internal static partial class Files
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = false };
-    internal static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
-    internal static readonly StringComparer CommandNames = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
     internal static readonly StringComparison PathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+    internal static readonly StringComparer Names = StringComparer.FromComparison(PathComparison);
+
+    internal static bool IsToolBoxCommand(string name) => name.Equals("toolbox", StringComparison.OrdinalIgnoreCase);
 
     [GeneratedRegex(@"^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$", RegexOptions.CultureInvariant)]
     private static partial Regex PortableName();

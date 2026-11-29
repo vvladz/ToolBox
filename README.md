@@ -62,19 +62,11 @@ Start the agent in the background with `toolbox agent start`, or run it in the c
 
 ## Manifests
 
-Use one `.yaml` or `.yml` file per tool. Its lowercased file name without the extension must be unique. A manifest can declare a `package`, a `process`, or both. Relative paths start in the original manifest's directory, including when it is linked.
+Use one `.yaml` file per tool. Its file name without the extension is the tool ID. For example, `Watcher.yaml` has ID `Watcher`. ID lookup is case-insensitive on Windows and case-sensitive on Linux. A manifest can declare a `package`, a `process`, or both. Relative paths start in the original manifest's directory, including when it is linked.
 
-### Share manifests between machines
+When upgrading from v0.1.3 or earlier, rename `.yml` files to `.yaml` and update any `ref` paths that point to them. On Linux, use the previous lowercase ID as the file name to keep an existing installation under that ID.
 
-Keep full manifests in a shared directory and give each machine its own directory of YAML files. For example, link the local `tools` directory to `machines/laptop-a` in your synced folder. To use `manifests/jq.yaml` on that laptop, save this as `machines/laptop-a/my-jq.yaml`.
-
-```yaml
-ref: ../../manifests/jq.yaml
-```
-
-The tool ID is `my-jq`, so you can run `toolbox update my-jq`. The `ref` field must be the only field in the file. Its path is relative to that file and must point directly to a full manifest. Build scripts, other relative paths and `${MANIFEST_DIR}` use the full manifest's directory.
-
-If the shared manifest is unavailable, `toolbox apply` reports an error for `my-jq` and keeps its installed package, commands and running process. To remove the tool from this laptop, delete `machines/laptop-a/my-jq.yaml` and run `toolbox apply`.
+A file containing only `ref: ../manifests/jq.yaml` refers directly to a full manifest. The entry in the tools directory supplies the ID. The `ref` path is relative to that entry. Build scripts, other relative paths and `${MANIFEST_DIR}` use the full manifest's directory. If the target is unavailable, `apply` reports an error and keeps the installed tool.
 
 ### Package sources
 
