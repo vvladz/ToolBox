@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+      - run: dotnet test ToolBox.slnx -c Release
+
+  release:
+    if: github.event_name == 'push'
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: 0.1.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '11.0.x'
+      - name: Build release assets
+        run: |
+          dotnet publish src/ToolBox -c Release -r win-x64 -p:Version="$VERSION" -o win
+          dotnet publish src/ToolBox -c Release -r linux-x64 -p:Version="$VERSION" -o linux
+          mv win/toolbox.exe toolbox-win-x64.exe
+          mv linux/toolbox toolbox-linux-x64
+          sha256sum toolbox-win-x64.exe toolbox-linux-x64 > SHA256SUMS
+          sed -i "s|vvladz/ToolBox|$GITHUB_REPOSITORY|g" install.ps1 install.sh
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v$VERSION" toolbox-win-x64.exe toolbox-linux-x64 SHA256SUMS install.ps1 install.sh --target "$GITHUB_SHA" --generate-notes

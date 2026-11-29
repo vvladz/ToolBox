@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/ToolBox/ToolBox.csproj" />
+  <Project Path="tests/ToolBox.Tests/ToolBox.Tests.csproj" />
+</Solution>

@@ -1,0 +1,4 @@
+*.sh text eol=lf
+*.cs text
+*.ps1 text
+*.md text
