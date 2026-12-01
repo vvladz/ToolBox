@@ -79,6 +79,23 @@ A file containing only `ref: ../manifests/jq.yaml` refers directly to a full man
 
 ToolBox accepts standalone binaries and ZIP or tar.gz archives (including `.tgz`). Use `package.expose` to map a command name to an executable inside the package. Give its relative path or a unique file name. On Windows, `my-tool` also matches `my-tool.exe`. ToolBox checks command ownership before publishing a version. A failed download, checksum or build leaves the previous version available.
 
+### Application menu shortcuts
+
+Use `package.shortcuts` to map a display name to an executable inside the package. The same target lookup works as for `expose`. A package can publish a menu shortcut, a terminal command, or both.
+
+```yaml
+package:
+  source:
+    type: local
+    path: ../packages/viewer.zip
+  shortcuts:
+    Image Viewer: bin/Viewer
+```
+
+On Windows, `apply` creates `ToolBox\Image Viewer.lnk` in the current user's Start menu. It opens `bin/Viewer.exe` with its own icon. On Linux, `apply` creates a `.desktop` entry in `$XDG_DATA_HOME/applications` (normally `~/.local/share/applications`) that opens `bin/Viewer`. Both launch the active executable directly with its directory as the working directory.
+
+An update retargets the existing menu entry. Removing the shortcut or its manifest removes the managed entry on the next `apply`. ToolBox reports a conflict if an existing shortcut belongs to another application.
+
 ### Build recipes
 
 An inline recipe has `shell` and `run`. To run a separate script, use `file` with a path relative to the manifest and specify `shell` if it needs an interpreter. Put a shared recipe directly in `source`, or select one per OS as shown below. WSL2 selects `linux`.

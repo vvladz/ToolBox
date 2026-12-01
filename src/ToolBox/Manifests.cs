@@ -8,7 +8,7 @@ namespace ToolBox;
 
 internal sealed record Recipe(string? Shell, string? Run, string? File, Dictionary<string, string> Env);
 internal sealed record PackageSpec(string Type, string Input, string Version, string? Asset, string? Sha256,
-    string? Token, Recipe? Build, Dictionary<string, string> Expose);
+    string? Token, Recipe? Build, Dictionary<string, string> Expose, Dictionary<string, string> Shortcuts);
 internal sealed record ProcessSpec(string Command, string[] Args, string WorkingDirectory, Dictionary<string, string> Env,
     bool Autostart, string Restart, TimeSpan Delay, TimeSpan Timeout);
 internal sealed record Manifest(string Id, string File, PackageSpec? Package, ProcessSpec? Process);
@@ -82,7 +82,7 @@ internal sealed class ManifestSet
     private static PackageSpec ReadPackage(YamlNode node, string directory, Func<string, string> expand, Func<string, string> publicValue)
     {
         var map = Mapping(node, "package");
-        Keys(map, "source", "expose");
+        Keys(map, "source", "expose", "shortcuts");
         var src = Mapping(Child(map, "source"), "package.source");
         string type = Required(src, "type");
         string Value(string key) => expand(Required(src, key));
@@ -137,9 +137,15 @@ internal sealed class ManifestSet
                 throw new InvalidDataException("Expose a command name without .exe; toolbox is reserved.");
             Files.Inside(directory, path);
         }
+        var shortcuts = new Dictionary<string, string>(Expanded(Child(map, "shortcuts"), publicValue), Files.Names);
+        foreach (var (name, path) in shortcuts)
+        {
+            MenuShortcuts.ValidateName(name);
+            Files.Inside(directory, path);
+        }
         string? sha = Opt("sha256");
         if (sha != null && !Regex.IsMatch(sha, "^[a-fA-F0-9]{64}$")) throw new InvalidDataException("Invalid SHA-256.");
-        return new(type, input, Opt("version") ?? "latest", Opt("asset"), sha, Opt("token"), recipe, expose);
+        return new(type, input, Opt("version") ?? "latest", Opt("asset"), sha, Opt("token"), recipe, expose, shortcuts);
     }
 
     private static ProcessSpec ReadProcess(YamlNode node, string directory, Func<string, string> expand)
@@ -211,7 +217,7 @@ internal sealed partial class Secrets(Locations locations)
                 return Environment.GetEnvironmentVariable(key[4..]) ?? throw new InvalidDataException($"Unknown environment variable '{key[4..]}'.");
             if (key.StartsWith("secrets.", StringComparison.Ordinal))
             {
-                if (!allowSecret) throw new InvalidDataException("A secret cannot be published as a command path.");
+                if (!allowSecret) throw new InvalidDataException("A secret cannot be published as an executable path.");
                 store ??= Files.ReadJson<JsonElement>(Path.Combine(locations.Config, "secrets.json"));
                 var node = store.Value;
                 foreach (string part in key[8..].Split('.'))

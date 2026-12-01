@@ -13,11 +13,10 @@ namespace ToolBox;
 
 internal sealed record SourceInfo(string Kind, string Description, string Identity, string? Revision = null,
     string? ETag = null, DateTimeOffset? Modified = null);
-internal sealed record BuiltPackage(string Generation, SourceInfo Source, Dictionary<string, string> Commands);
 
 internal sealed class Artifacts(HttpClient http)
 {
-    public async Task<BuiltPackage?> Prepare(Manifest tool, string work, string output, Installed? old, CancellationToken ct)
+    public async Task<Installed?> Prepare(Manifest tool, string work, string output, Installed? old, CancellationToken ct)
     {
         var p = tool.Package!;
         string identity = Files.HashText(string.Join("\n", p.Type, p.Input, p.Version, p.Asset, p.Sha256));
@@ -82,8 +81,9 @@ internal sealed class Artifacts(HttpClient http)
                 }
                 break;
         }
-        var exports = Exports(output, p);
-        return new(Fingerprint(output, ct), source, exports);
+        var commands = Exports(output, p.Expose);
+        var shortcuts = Exports(output, p.Shortcuts);
+        return new(Fingerprint(output, ct), source, commands) { Shortcuts = shortcuts };
     }
 
     private sealed record Asset(string Name, string Url, string Revision, string? Sha256, string? ETag);
@@ -297,10 +297,10 @@ internal sealed class Artifacts(HttpClient http)
         return Convert.ToHexStringLower(hash.GetHashAndReset());
     }
 
-    internal static Dictionary<string, string> Exports(string root, PackageSpec p)
+    internal static Dictionary<string, string> Exports(string root, Dictionary<string, string> entries)
     {
         var commands = new Dictionary<string, string>(Files.Names);
-        foreach (var (name, target) in p.Expose)
+        foreach (var (name, target) in entries)
         {
             string path = Files.Inside(root, target);
             string suffix = OperatingSystem.IsWindows() && !target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? ".exe" : "";

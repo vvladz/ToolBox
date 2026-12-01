@@ -30,7 +30,7 @@ public sealed class ArtifactTests
 
     private static Manifest Tool(PackageSpec p, Sandbox s) => new("pkg", Path.Combine(s.Tools, "pkg.yaml"), p, null);
     private static PackageSpec Package(string type, string input) =>
-        new(type, input, "latest", null, null, null, null, new() { ["probe"] = "probe" });
+        new(type, input, "latest", null, null, null, null, new() { ["probe"] = "probe" }, new());
     private static (string Work, string Output) Stage(Sandbox s)
     {
         string stage = Path.Combine(s.Root, Guid.NewGuid().ToString("N"));
@@ -58,10 +58,9 @@ public sealed class ArtifactTests
         var first = Stage(s);
         var build = await a.Prepare(tool, first.Work, first.Output, null, default);
         Assert.NotNull(build);
-        var exports = Artifacts.Exports(first.Output, tool.Package!);
-        Assert.Equal("release/bin/probe" + Sandbox.Extension, exports["probe"]);
+        Assert.Equal("release/bin/probe" + Sandbox.Extension, build.Commands["probe"]);
         var next = Stage(s);
-        Assert.Null(await a.Prepare(tool, next.Work, next.Output, new(build.Generation, build.Source, exports), default));
+        Assert.Null(await a.Prepare(tool, next.Work, next.Output, build, default));
         Assert.Equal(1, downloaded);
         var bad = Tool(tool.Package! with { Sha256 = new string('0', 64) }, s);
         var last = Stage(s);
@@ -108,7 +107,7 @@ public sealed class ArtifactTests
         var built = await a.Prepare(Tool(source, s), work, output, null, default);
         Assert.NotNull(built);
         Assert.StartsWith("v1 /", built.Source.Revision);
-        Assert.Null(await a.Prepare(Tool(source, s), work, output, new(built.Generation, built.Source, new()), default));
+        Assert.Null(await a.Prepare(Tool(source, s), work, output, built, default));
     }
 
     [Fact]

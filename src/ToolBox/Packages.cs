@@ -3,30 +3,44 @@ using System.Text.Json.Serialization;
 
 namespace ToolBox;
 
-internal sealed record Installed(string Generation, SourceInfo Source, Dictionary<string, string> Commands);
+internal sealed record Installed(string Generation, SourceInfo Source, Dictionary<string, string> Commands)
+{
+    public Dictionary<string, string> Shortcuts { get; init; } = new(Files.Names);
+}
+
 internal sealed class Catalog
 {
     [JsonRequired] public Dictionary<string, Installed> Packages { get; set; } = new(Files.Names);
     [JsonRequired] public Dictionary<string, string> Shims { get; set; } = new(Files.Names);
+    public Dictionary<string, MenuFile> MenuFiles { get; set; } = new(Files.Names);
 
     public static Catalog Read(Locations paths)
     {
         if (!Files.EntryExists(paths.CatalogFile)) return new();
         var data = Files.ReadJson<Catalog>(paths.CatalogFile);
-        if (data.Packages == null || data.Shims == null) throw new InvalidDataException("Invalid package catalog.");
+        if (data.Packages == null || data.Shims == null || data.MenuFiles == null) throw new InvalidDataException("Invalid package catalog.");
         data.Packages = new(data.Packages, Files.Names);
         data.Shims = new(data.Shims, Files.Names);
+        data.MenuFiles = new(data.MenuFiles, Files.Names);
+        foreach (var (name, file) in data.MenuFiles)
+        {
+            MenuShortcuts.ValidateName(name);
+            if (string.IsNullOrEmpty(file?.Target) || !Path.IsPathFullyQualified(file.Target) || !Files.IsHash(file.Hash) ||
+                (file.PreviousHash != null && !Files.IsHash(file.PreviousHash)))
+                throw new InvalidDataException("Invalid shortcut ownership record.");
+        }
         foreach (var (name, digest) in data.Shims)
         {
             Files.Name(name);
-            if (Files.IsToolBoxCommand(name) || digest is not { Length: 64 } || !digest.All(char.IsAsciiHexDigit))
+            if (Files.IsToolBoxCommand(name) || !Files.IsHash(digest))
                 throw new InvalidDataException("Invalid command ownership record.");
         }
         var published = new HashSet<string>(Files.Names);
+        var menuNames = new HashSet<string>(Files.Names);
         foreach (var (id, pkg) in data.Packages.ToArray())
         {
             Files.Name(id);
-            if (pkg?.Generation is not { Length: 64 } || !pkg.Generation.All(char.IsAsciiHexDigit) || pkg.Source == null || pkg.Commands == null)
+            if (pkg == null || !Files.IsHash(pkg.Generation) || pkg.Source == null || pkg.Commands == null || pkg.Shortcuts == null)
                 throw new InvalidDataException($"Invalid package record for '{id}'.");
             foreach (var (name, relative) in pkg.Commands)
             {
@@ -35,7 +49,13 @@ internal sealed class Catalog
                     throw new InvalidDataException($"Invalid active command '{name}' in the package catalog.");
                 Files.Inside(Content(paths, id, pkg), relative);
             }
-            data.Packages[id] = pkg with { Commands = new(pkg.Commands, Files.Names) };
+            foreach (var (name, relative) in pkg.Shortcuts)
+            {
+                MenuShortcuts.ValidateName(name);
+                if (!menuNames.Add(name)) throw new InvalidDataException($"Duplicate installed shortcut '{name}'.");
+                Files.Inside(Content(paths, id, pkg), relative);
+            }
+            data.Packages[id] = pkg with { Commands = new(pkg.Commands, Files.Names), Shortcuts = new(pkg.Shortcuts, Files.Names) };
         }
         return data;
     }
@@ -151,6 +171,7 @@ internal sealed class Packages(Locations paths, HttpClient http)
         var manifests = ManifestSet.Load(paths, only);
         var catalog = Catalog.Read(paths);
         var publisher = new Publisher(paths);
+        var menu = new MenuShortcuts(paths);
         var artifacts = new Artifacts(http);
         var errors = new Dictionary<string, string>(manifests.Errors, Files.Names);
         var ready = new Dictionary<string, Installed?>(Files.Names);
@@ -158,10 +179,16 @@ internal sealed class Packages(Locations paths, HttpClient http)
             foreach (string id in catalog.Packages.Keys.Where(id => !manifests.Present.Contains(id)))
                 ready[id] = null;
 
-        var conflicts = manifests.Valid.Values.SelectMany(m => m.Package?.Expose.Keys.Select(c => (m.Id, Name: c)) ?? [])
-            .GroupBy(x => x.Name, Files.Names).Where(g => g.Count() > 1);
-        foreach (var group in conflicts)
-            foreach (var entry in group) errors[entry.Id] = $"Command '{entry.Name}' is declared by multiple tools.";
+        void CheckDeclarations(string kind, Func<PackageSpec, Dictionary<string, string>> entries)
+        {
+            var conflicts = manifests.Valid.Values.Where(m => m.Package != null)
+                .SelectMany(m => entries(m.Package!).Keys.Select(name => (m.Id, Name: name)))
+                .GroupBy(x => x.Name, Files.Names).Where(g => g.Count() > 1);
+            foreach (var group in conflicts)
+                foreach (var entry in group) errors[entry.Id] = $"{kind} '{entry.Name}' is declared by multiple tools.";
+        }
+        CheckDeclarations("Command", p => p.Expose);
+        CheckDeclarations("Shortcut", p => p.Shortcuts);
 
         Directory.CreateDirectory(paths.Packages);
         string staging = Directory.CreateDirectory(Path.Combine(paths.Data, "staging")).FullName;
@@ -181,7 +208,12 @@ internal sealed class Packages(Locations paths, HttpClient http)
         foreach (var (id, candidate) in ready.ToArray())
         {
             if (candidate == null) continue;
-            try { publisher.Ensure(catalog, candidate.Commands.Keys); }
+            try
+            {
+                publisher.Ensure(catalog, candidate.Commands.Keys);
+                foreach (var (name, relative) in candidate.Shortcuts)
+                    menu.Ensure(catalog, name, Files.Inside(Catalog.Content(paths, id, candidate), relative));
+            }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 errors[id] = Files.NonSecretError(e);
@@ -189,7 +221,7 @@ internal sealed class Packages(Locations paths, HttpClient http)
                 catalog = Catalog.Read(paths);
             }
         }
-        // A failed publication retains its old aliases. Recheck transfers before switching the catalog.
+        // A failed publication retains its old names. Recheck transfers before switching the catalog.
         RejectOccupiedNames(catalog, ready, errors);
         var summary = new List<string>();
         foreach (var (id, candidate) in ready)
@@ -218,7 +250,7 @@ internal sealed class Packages(Locations paths, HttpClient http)
 
         try { publisher.Clean(catalog); }
         catch (IOException ex) { errors["commands"] = Files.NonSecretError(ex); }
-        Reclaim(catalog, only, manifests, errors);
+        if (menu.Reconcile(catalog, errors)) Reclaim(catalog, only, manifests, errors);
         foreach (var error in errors) Console.Error.WriteLine($"{error.Key}: {error.Value}");
         return errors.Count == 0 ? 0 : 1;
     }
@@ -227,7 +259,15 @@ internal sealed class Packages(Locations paths, HttpClient http)
     {
         if (tool.Package == null) return null;
         bool installed = old != null && Directory.Exists(Catalog.Content(paths, tool.Id, old));
-        Installed Existing() => old! with { Commands = Artifacts.Exports(Catalog.Content(paths, tool.Id, old!), tool.Package) };
+        Installed Existing()
+        {
+            string root = Catalog.Content(paths, tool.Id, old!);
+            return old! with
+            {
+                Commands = Artifacts.Exports(root, tool.Package.Expose),
+                Shortcuts = Artifacts.Exports(root, tool.Package.Shortcuts)
+            };
+        }
         if (installed && !update) return Existing();
 
         string stage = Directory.CreateDirectory(Path.Combine(staging, Guid.NewGuid().ToString("N"))).FullName;
@@ -253,31 +293,36 @@ internal sealed class Packages(Locations paths, HttpClient http)
             else if (Files.Link(target) || !File.Exists(Path.Combine(target, "owner")) ||
                 !Files.Names.Equals(File.ReadAllText(Path.Combine(target, "owner")), owner))
                 throw new IOException($"Generation directory for '{tool.Id}' is not owned by ToolBox.");
-            return new(built.Generation, built.Source, built.Commands);
+            return built;
         }
         finally { ClearStage(stage); }
     }
 
     private static void RejectOccupiedNames(Catalog catalog, Dictionary<string, Installed?> ready, Dictionary<string, string> errors)
     {
-        var owners = catalog.Packages.SelectMany(p => p.Value.Commands.Keys.Select(name => (name, p.Key)))
-            .ToDictionary(x => x.name, x => x.Key, Files.Names);
-        int before;
-        do
+        void Check(string kind, Func<Installed, Dictionary<string, string>> entries)
         {
-            before = ready.Count;
+            var owners = catalog.Packages.SelectMany(p => entries(p.Value).Keys.Select(name => (name, p.Key)))
+                .ToDictionary(x => x.name, x => x.Key, Files.Names);
             foreach (var (id, candidate) in ready.ToArray())
             {
                 if (candidate == null) continue;
-                foreach (string name in candidate.Commands.Keys)
+                foreach (string name in entries(candidate).Keys)
                 {
                     if (!owners.TryGetValue(name, out var owner) || Files.Names.Equals(owner, id)) continue;
-                    if (ready.TryGetValue(owner, out var replacement) && replacement?.Commands.ContainsKey(name) != true) continue;
-                    errors[id] = $"Command '{name}' still belongs to '{owner}'.";
+                    if (ready.TryGetValue(owner, out var replacement) && (replacement == null || !entries(replacement).ContainsKey(name))) continue;
+                    errors[id] = $"{kind} '{name}' still belongs to '{owner}'.";
                     ready.Remove(id);
                     break;
                 }
             }
+        }
+        int before;
+        do
+        {
+            before = ready.Count;
+            Check("Command", p => p.Commands);
+            Check("Shortcut", p => p.Shortcuts);
         } while (ready.Count != before);
     }
 

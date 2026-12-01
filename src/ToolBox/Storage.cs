@@ -15,6 +15,7 @@ internal sealed class Locations
     public string State { get; }
     public string Cache { get; }
     public string Bin { get; }
+    public string ApplicationsMenu { get; init; }
     public string Tools => Path.Combine(Config, "tools");
     public string Packages => Path.Combine(Data, "packages");
     public string CatalogFile => Path.Combine(State, "packages.json");
@@ -35,6 +36,8 @@ internal sealed class Locations
             Config = Path.Combine(Setting("APPDATA", Environment.SpecialFolder.ApplicationData), "ToolBox");
             Data = Path.Combine(Setting("LOCALAPPDATA", Environment.SpecialFolder.LocalApplicationData), "ToolBox");
             Bin = Path.Combine(Data, "bin");
+            ApplicationsMenu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs,
+                Environment.SpecialFolderOption.DoNotVerify), "ToolBox");
             State = Path.Combine(Data, "state");
             Cache = Path.Combine(Data, "cache");
         }
@@ -45,6 +48,7 @@ internal sealed class Locations
             State = Xdg("XDG_STATE_HOME", ".local/state");
             Cache = Xdg("XDG_CACHE_HOME", ".cache");
             Bin = Path.Combine(Home, ".local", "bin");
+            ApplicationsMenu = Path.Combine(Path.GetDirectoryName(Data)!, "applications");
         }
         string user = Environment.UserName, session = "";
         if (OperatingSystem.IsWindows())
@@ -97,6 +101,7 @@ internal static partial class Files
     }
 
     public static string HashText(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    public static bool IsHash(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
     public static string HashFile(string path)
     {
         using var stream = File.OpenRead(path);
